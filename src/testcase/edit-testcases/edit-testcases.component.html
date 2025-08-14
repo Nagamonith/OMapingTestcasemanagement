@@ -15,6 +15,10 @@
     <div><strong>Module:</strong> {{ getModuleName(selectedModule()) }}</div>
     <button class="btn-small-back" (click)="goBack()">🔙 Change Module</button>
     <button class="btn-small" (click)="openModuleAttributes()">➕ Module Attributes</button>
+    <button class="btn-small" (click)="refreshVersionOptions()" title="Refresh version options">🔄 Refresh Versions</button>
+    <div class="debug-info" style="font-size: 12px; color: #666; margin-top: 5px;">
+      <strong>Debug:</strong> {{ versionOptions().length }} version options loaded
+    </div>
   </div>
 
   <!-- Filters -->
@@ -81,7 +85,8 @@
       <tbody>
         <tr *ngFor="let testCase of filteredTestCases(); let i = index">
           <td>{{ i + 1 }}</td>
-          <td>{{ testCase.version || testCase.productVersionName || 'N/A' }}</td>
+          <!-- FIXED: Display version correctly using productVersionId -->
+          <td>{{ testCase.productVersionId ? getVersionDisplayText(testCase.productVersionId) : (testCase.version || testCase.productVersionName || 'N/A') }}</td>
           <td>{{ testCase.testCaseId }}</td>
           <td class="wrap-text">{{ testCase.useCase }}</td>
           <td class="wrap-text">{{ testCase.scenario }}</td>
@@ -128,19 +133,21 @@
     <form [formGroup]="form" (ngSubmit)="saveTestCase()" class="test-case-form">
       <h3>{{ form.value.id ? 'Edit' : 'Add' }} Test Case</h3>
 
-      <div class="form-group">
-       <select 
-  formControlName="selectedVersion"
-  class="form-control"
-  [disabled]="loading()">
-  <option value="" disabled>Select Version</option>
-  <option 
-    *ngFor="let version of versionOptions()" 
-    [value]="version.version">
-    {{ version.version }} {{ version.isActive ? '(Active)' : '' }}
-  </option>
-</select>
-        <div *ngIf="form.get('selectedVersion')?.invalid && (form.get('selectedVersion')?.dirty || form.get('selectedVersion')?.touched)" 
+      <!-- FIXED: Version dropdown using productVersionId -->
+     <div class="form-group">
+  <label>Version:</label>
+  <select 
+    formControlName="productVersionId"
+    class="form-control">
+    <option value="" disabled>Select Version</option>
+    <option 
+      *ngFor="let version of versionOptions()" 
+      [value]="version.id">  <!-- Bind to version.id (GUID) -->
+      {{ version.version }} {{ version.isActive ? '(Active)' : '' }}  <!-- Display version string -->
+    </option>
+  </select>
+
+        <div *ngIf="form.get('productVersionId')?.invalid && (form.get('productVersionId')?.dirty || form.get('productVersionId')?.touched)" 
             class="error-message">
           Version is required
         </div>

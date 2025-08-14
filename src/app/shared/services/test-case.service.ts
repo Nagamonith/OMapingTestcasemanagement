@@ -47,11 +47,18 @@ export class TestCaseService {
   // Get version options for UI dropdown
   getVersionOptions(productId: string): Observable<VersionOption[]> {
     return this.getProductVersions(productId).pipe(
-      map(versions => versions.map(v => ({
-        id: v.id, // ProductVersionId (GUID)
-        version: v.version, // Display text like "V1.4"
-        isActive: v.isActive
-      })))
+      tap(versions => {
+        console.log('Raw product versions from API:', versions);
+      }),
+      map(versions => versions.map(v => {
+        const option = {
+          id: v.id, // ProductVersionId (GUID)
+          version: v.version, // Display text like "V1.4"
+          isActive: v.isActive
+        };
+        console.log('Mapped version option:', option);
+        return option;
+      }))
     );
   }
 
