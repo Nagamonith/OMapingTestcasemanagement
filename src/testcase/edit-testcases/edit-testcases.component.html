@@ -81,7 +81,7 @@
       <tbody>
         <tr *ngFor="let testCase of filteredTestCases(); let i = index">
           <td>{{ i + 1 }}</td>
-          <td>{{ testCase.version || 'No version' }}</td>
+          <td>{{ testCase.productVersionName }}</td>
           <td>{{ testCase.testCaseId }}</td>
           <td class="wrap-text">{{ testCase.useCase }}</td>
           <td class="wrap-text">{{ testCase.scenario }}</td>
@@ -128,19 +128,19 @@
   <form [formGroup]="form" (ngSubmit)="saveTestCase()" class="test-case-form">
     <h3>{{ form.value.id ? 'Edit' : 'Add' }} Test Case</h3>
 
-    <div class="form-group">
-      <label>Version:</label>
-      <select formControlName="version" required>
-        <option *ngFor="let version of versions()" [value]="version">
-          {{ version }}
-        </option>
-      </select>
-      <div *ngIf="form.get('version')?.invalid && (form.get('version')?.dirty || form.get('version')?.touched)" 
-           class="error-message">
-        Version is required
-      </div>
-    </div>
-
+    <!-- Replace the version select in your form with this -->
+<div class="form-group">
+  <label>Product Version:</label>
+  <select formControlName="productVersionId" required>
+    <option *ngFor="let version of productVersions()" [value]="version.id">
+      {{ version.version }}
+    </option>
+  </select>
+  <div *ngIf="form.get('productVersionId')?.invalid && (form.get('productVersionId')?.dirty || form.get('productVersionId')?.touched)" 
+       class="error-message">
+    Product Version is required
+  </div>
+</div>
     <div class="form-group">
       <label>Test Case ID:</label>
       <input type="text" formControlName="testCaseId" required />

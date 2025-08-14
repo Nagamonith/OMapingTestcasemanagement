@@ -9,7 +9,7 @@ import { AlertComponent } from "src/app/shared/alert/alert.component";
 import { ChangeDetectorRef } from '@angular/core';
 import { ModuleService } from 'src/app/shared/services/module.service';
 import { catchError, forkJoin, map, Observable, of, switchMap, tap, throwError, Subject, takeUntil } from 'rxjs';
-import { IdResponse } from 'src/app/shared/modles/product.model';
+import { IdResponse, ProductVersionResponse } from 'src/app/shared/modles/product.model';
 
 interface TestCaseFilter {
   testCaseId: string;
@@ -58,6 +58,8 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   moduleAttributes = signal<ModuleAttribute[]>([]);
   showModuleAttributesForm = signal(false);
   currentModuleAttribute = signal<ModuleAttribute | null>(null);
+  // Add to your component class
+productVersions = signal<ProductVersionResponse[]>([]);
 
   // Form definition with proper typing
   form = this.fb.group({
@@ -78,29 +80,36 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-    // Subscribe to route parameters
-    this.route.paramMap.pipe(
-      takeUntil(this.destroy$)
-    ).subscribe(params => {
-      const moduleId = params.get('moduleId');
-      if (moduleId && moduleId !== this.selectedModule()) {
-        this.selectedModule.set(moduleId);
-        this.form.patchValue({ moduleId });
-        this.loadTestCases(moduleId);
-        this.loadModuleAttributes(moduleId);
-      }
-    });
+  this.route.paramMap.pipe(
+    takeUntil(this.destroy$)
+  ).subscribe(params => {
+    const moduleId = params.get('moduleId');
+    if (moduleId && moduleId !== this.selectedModule()) {
+      this.selectedModule.set(moduleId);
+      this.form.patchValue({ moduleId });
+      this.loadTestCases(moduleId);
+      this.loadModuleAttributes(moduleId);
+    }
+  });
 
-    this.route.queryParamMap.pipe(
-      takeUntil(this.destroy$)
-    ).subscribe(params => {
-      const productId = params.get('productId');
-      if (productId && productId !== this.productId()) {
-        this.productId.set(productId);
-        this.loadModules(productId);
-      }
-    });
-  }
+  this.route.queryParamMap.pipe(
+    takeUntil(this.destroy$)
+  ).subscribe(params => {
+    const productId = params.get('productId');
+    if (productId && productId !== this.productId()) {
+      this.productId.set(productId);
+      this.loadModules(productId);
+      this.loadProductVersions(productId); // Add this line
+    }
+  });
+}
+loadProductVersions(productId: string): void {
+  this.testCaseService.getProductVersions(productId).pipe(
+    takeUntil(this.destroy$)
+  ).subscribe(versions => {
+    this.productVersions.set(versions);
+  });
+}
 
   ngOnDestroy(): void {
     this.destroy$.next();
@@ -154,38 +163,45 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     });
   }
 
-  loadTestCases(moduleId: string): void {
-    if (!moduleId) {
-      this.showAlertMessage('Module ID is required', 'error');
-      return;
-    }
-
-    this.loading.set(true);
-    
-    this.testCaseService.getTestCaseDetailByModule(moduleId).pipe(
-      takeUntil(this.destroy$),
-      tap(testCases => {
-        console.log('Loaded test cases:', testCases);
-      }),
-      catchError(error => {
-        console.error('Error loading test cases:', error);
-        this.showAlertMessage('Failed to load test cases', 'error');
-        return of([]);
-      })
-    ).subscribe({
-      next: (testCases) => {
-        this.testCases.set(testCases);
-        this.applyFilters();
-        this.loadVersionsFromTestCases(testCases);
-        this.loading.set(false);
-      },
-      error: (err) => {
-        console.error('Error in test cases subscription:', err);
-        this.showAlertMessage('Failed to load test cases', 'error');
-        this.loading.set(false);
-      }
-    });
+loadTestCases(moduleId: string): void {
+  if (!moduleId) {
+    this.showAlertMessage('Module ID is required', 'error');
+    return;
   }
+
+  this.loading.set(true);
+
+  this.testCaseService.getTestCaseDetailByModule(moduleId).pipe(
+    takeUntil(this.destroy$),
+    map(testCases => {
+      return testCases.map(tc => ({
+        ...tc,
+        version: tc.productVersion?.version || tc.version || ''
+      }));
+    }),
+    tap(mappedCases => {
+      console.log('Loaded test cases with version name:', mappedCases);
+    }),
+    catchError(error => {
+      console.error('Error loading test cases:', error);
+      this.showAlertMessage('Failed to load test cases', 'error');
+      return of([]);
+    })
+  ).subscribe({
+    next: (testCases) => {
+      this.testCases.set(testCases);
+      this.applyFilters();
+      this.loadVersionsFromTestCases(testCases);
+      this.loading.set(false);
+    },
+    error: (err) => {
+      console.error('Error in test cases subscription:', err);
+      this.showAlertMessage('Failed to load test cases', 'error');
+      this.loading.set(false);
+    }
+  });
+}
+
 
   loadVersionsFromTestCases(testCases: TestCaseDetailResponse[]): void {
     const versions = new Set<string>(['v1.0']);
@@ -222,22 +238,22 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     this.isEditing.set(true);
   }
 
-  private resetForm(): void {
-    this.form.reset({
-      moduleId: this.selectedModule(),
-      version: this.versions()[0] || 'v1.0',
-      testType: 'Manual',
-      result: 'Pending'
-    });
+ private resetForm(): void {
+  this.form.reset({
+    moduleId: this.selectedModule(),
+    productVersionId: this.productVersions()[0]?.id || '', // Use product version
+    testType: 'Manual',
+    result: 'Pending'
+  });
 
-    // Clear form arrays
-    while (this.steps.length !== 0) {
-      this.steps.removeAt(0);
-    }
-    while (this.attributes.length !== 0) {
-      this.attributes.removeAt(0);
-    }
+  // Clear form arrays
+  while (this.steps.length !== 0) {
+    this.steps.removeAt(0);
   }
+  while (this.attributes.length !== 0) {
+    this.attributes.removeAt(0);
+  }
+}
 
   private setupFormForNew(): void {
     // Add one empty step by default
@@ -259,7 +275,7 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     this.form.patchValue({
       id: testCase.id,
       moduleId: testCase.moduleId,
-      version: testCase.version || 'v1.0',
+      productVersionId: testCase.productVersion?.id || '',
       testCaseId: testCase.testCaseId,
       useCase: testCase.useCase,
       scenario: testCase.scenario,

@@ -1,3 +1,5 @@
+import { ProductVersionResponse } from "./product.model";
+
 // test-case.model.ts
 export type TestCaseResult = 'Pass' | 'Fail' | 'Pending' | 'Blocked';
 
@@ -42,6 +44,7 @@ export interface TestCaseResponse {
   id: string;
   moduleId: string;
   version: string;
+   productVersionName?: string;
   testCaseId: string;
   useCase: string;
   scenario: string;
@@ -59,7 +62,8 @@ export interface TestCaseDetailResponse extends TestCaseResponse {
   uploads?: string[];
   testSuiteIds?: string[];
   actual?: string;          // Add this
-  remarks?: string;         // Add this
+  remarks?: string; 
+  productVersion?: ProductVersionResponse;         // Add this
 }
 export interface CreateTestCaseRequest {
   moduleId: string;
