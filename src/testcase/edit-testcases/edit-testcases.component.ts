@@ -107,15 +107,24 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     });
 
     // Watch for selectedVersion changes and update productVersionId
-    this.form.get('selectedVersion')?.valueChanges.pipe(
-      takeUntil(this.destroy$)
-    ).subscribe(selectedVersion => {
-      const versionOption = this.versionOptions().find(v => v.version === selectedVersion);
-      if (versionOption) {
-        this.form.patchValue({ productVersionId: versionOption.id }, { emitEvent: false });
-      }
-    });
+    // In your ngOnInit, modify the version change subscription:
+this.form.get('selectedVersion')?.valueChanges.pipe(
+  takeUntil(this.destroy$)
+).subscribe(selectedVersion => {
+  const versionOption = this.versionOptions().find(v => v.version === selectedVersion);
+  if (versionOption) {
+    this.form.patchValue({
+      productVersionId: versionOption.id
+    }, { emitEvent: false }); // Prevent infinite loop
+  } else {
+    // Handle case where version isn't found (shouldn't happen with proper dropdown)
+    console.warn('Selected version not found in options');
+    this.form.patchValue({
+      productVersionId: ''
+    }, { emitEvent: false });
   }
+});
+}
 
   ngOnDestroy(): void {
     this.destroy$.next();
@@ -256,24 +265,25 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   }
 
   private resetForm(): void {
-    const defaultVersion = this.versionOptions().find(v => v.isActive) || this.versionOptions()[0];
-    
-    this.form.reset({
-      moduleId: this.selectedModule(),
-      selectedVersion: defaultVersion?.version || 'V1.0',
-      productVersionId: defaultVersion?.id || '',
-      testType: 'Manual',
-      result: 'Pending'
-    });
+  // Get the default version (active version or first available)
+  const defaultVersion = this.versionOptions().find(v => v.isActive) || this.versionOptions()[0];
+  
+  this.form.reset({
+    moduleId: this.selectedModule(),
+    selectedVersion: defaultVersion?.version || '',
+    productVersionId: defaultVersion?.id || '',
+    testType: 'Manual',
+    result: 'Pending'
+  });
 
-    // Clear form arrays
-    while (this.steps.length !== 0) {
-      this.steps.removeAt(0);
-    }
-    while (this.attributes.length !== 0) {
-      this.attributes.removeAt(0);
-    }
+  // Clear form arrays
+  while (this.steps.length !== 0) {
+    this.steps.removeAt(0);
   }
+  while (this.attributes.length !== 0) {
+    this.attributes.removeAt(0);
+  }
+}
 
   private setupFormForNew(): void {
     // Add one empty step by default
@@ -288,24 +298,39 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     });
   }
 
-  startEditing(testCase: TestCaseDetailResponse): void {
+startEditing(testCase: TestCaseDetailResponse): void {
     this.resetForm();
     
-    // Find the version option that matches the test case's productVersionId or version
+    // Validate we have version options loaded
+    if (this.versionOptions().length === 0) {
+      this.showAlertMessage('Version options not loaded yet. Please try again.', 'error');
+      return;
+    }
+
+    // Find matching version - first by ID, then by version string, then fallback to active/default
     let matchingVersion = this.versionOptions().find(v => v.id === testCase.productVersionId);
     if (!matchingVersion && testCase.version) {
       matchingVersion = this.versionOptions().find(v => v.version === testCase.version);
     }
     
-    // Set form values
+    // If still no match, use the active version or first available as fallback
+    if (!matchingVersion) {
+      matchingVersion = this.versionOptions().find(v => v.isActive) || this.versionOptions()[0];
+      this.showAlertMessage(
+        `Original version (${testCase.version || testCase.productVersionId}) not found. Using ${matchingVersion?.version} instead.`,
+        'warning'
+      );
+    }
+
+    // Set form values with proper null checks
     this.form.patchValue({
-      id: testCase.id,
-      moduleId: testCase.moduleId,
-      selectedVersion: matchingVersion?.version || testCase.version || 'V1.0',
-      productVersionId: matchingVersion?.id || testCase.productVersionId || '',
-      testCaseId: testCase.testCaseId,
-      useCase: testCase.useCase,
-      scenario: testCase.scenario,
+      id: testCase.id || '',
+      moduleId: testCase.moduleId || this.selectedModule(),
+      selectedVersion: matchingVersion?.version || '',
+      productVersionId: matchingVersion?.id || '',
+      testCaseId: testCase.testCaseId || '',
+      useCase: testCase.useCase || '',
+      scenario: testCase.scenario || '',
       testType: testCase.testType || 'Manual',
       testTool: testCase.testTool || '',
       result: testCase.result || 'Pending',
@@ -313,29 +338,44 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
       remarks: testCase.remarks || ''
     });
 
-    // Add steps
+    // Clear existing steps before adding new ones
+    while (this.steps.length > 0) {
+      this.steps.removeAt(0);
+    }
+
+    // Add steps with validation
     if (testCase.steps && testCase.steps.length > 0) {
       testCase.steps.forEach(step => {
         this.addStep({
           id: step.id,
-          steps: step.steps,
-          expectedResult: step.expectedResult
+          steps: step.steps || '',
+          expectedResult: step.expectedResult || ''
         });
       });
     } else {
+      // Add one empty step if none exist
       this.addStep();
     }
 
-    // Handle attributes
+    // Clear existing attributes before adding new ones
+    while (this.attributes.length > 0) {
+      this.attributes.removeAt(0);
+    }
+
+    // Handle attributes with proper validation
     this.moduleAttributes().forEach(attr => {
       const existingValue = testCase.attributes?.find(a => a.key === attr.key)?.value || '';
       this.attributes.push(this.fb.group({
-        key: [attr.key, Validators.required],
+        key: [attr.key || '', Validators.required],
         value: [existingValue, attr.isRequired ? Validators.required : null]
       }));
     });
 
+    // Mark as editing
     this.isEditing.set(true);
+    
+    // Trigger change detection if needed
+    this.cdr.detectChanges();
   }
 
   cancelEditing(): void {
@@ -384,29 +424,103 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     }
   }
 
-  private validateFormValues(formValue: any): boolean {
-    if (!formValue.moduleId) {
-      this.showAlertMessage('Module ID is required', 'error');
+private validateFormValues(formValue: any): boolean {
+  // First check if we have a productVersionId
+  if (!formValue.productVersionId) {
+    // If not, check if we have a selectedVersion
+    const selectedVersion = this.form.get('selectedVersion')?.value;
+    
+    if (!selectedVersion) {
+      this.showAlertMessage('Please select a version', 'error');
       return false;
     }
 
-    if (!formValue.productVersionId) {
-      this.showAlertMessage('Version selection is required', 'error');
+    // Try to find matching version option
+    const versionOption = this.versionOptions().find(v => v.version === selectedVersion);
+    if (!versionOption) {
+      this.showAlertMessage('Invalid version selected', 'error');
       return false;
     }
 
-    if (!formValue.id && !formValue.testCaseId) {
-      this.showAlertMessage('Test Case ID is required for new test cases', 'error');
-      return false;
-    }
+    // Update the productVersionId in the form
+    this.form.patchValue({
+      productVersionId: versionOption.id
+    }, { emitEvent: false });
 
-    if (!formValue.useCase || !formValue.scenario) {
-      this.showAlertMessage('Use Case and Scenario are required', 'error');
-      return false;
-    }
-
-    return true;
+    // Update the formValue reference
+    formValue.productVersionId = versionOption.id;
   }
+
+  // Validate module ID
+  if (!formValue.moduleId) {
+    this.showAlertMessage('Module ID is required', 'error');
+    return false;
+  }
+
+  // Validate test case ID for new test cases
+  if (!formValue.id && !formValue.testCaseId) {
+    this.showAlertMessage('Test Case ID is required for new test cases', 'error');
+    return false;
+  }
+
+  // Validate test case ID format (TC followed by numbers)
+  if (formValue.testCaseId && !/^TC\d+/.test(formValue.testCaseId)) {
+    this.showAlertMessage('Test Case ID must start with TC followed by numbers', 'error');
+    return false;
+  }
+
+  // Validate required fields
+  if (!formValue.useCase) {
+    this.showAlertMessage('Use Case is required', 'error');
+    return false;
+  }
+
+  if (!formValue.scenario) {
+    this.showAlertMessage('Scenario is required', 'error');
+    return false;
+  }
+
+  // Validate minimum lengths
+  if (formValue.useCase.length < 5) {
+    this.showAlertMessage('Use Case must be at least 5 characters', 'error');
+    return false;
+  }
+
+  if (formValue.scenario.length < 10) {
+    this.showAlertMessage('Scenario must be at least 10 characters', 'error');
+    return false;
+  }
+
+  // Validate steps if present
+  if (this.steps.length > 0) {
+    for (let i = 0; i < this.steps.length; i++) {
+      const step = this.steps.at(i);
+      if (!step.get('steps')?.value) {
+        this.showAlertMessage(`Step ${i + 1}: Description is required`, 'error');
+        return false;
+      }
+      if (!step.get('expectedResult')?.value) {
+        this.showAlertMessage(`Step ${i + 1}: Expected result is required`, 'error');
+        return false;
+      }
+    }
+  }
+
+  // Validate required attributes
+  if (this.attributes.length > 0) {
+    for (let i = 0; i < this.attributes.length; i++) {
+      const attr = this.attributes.at(i);
+      const attrDef = this.moduleAttributes().find(a => a.key === attr.get('key')?.value);
+      
+      if (attrDef?.isRequired && !attr.get('value')?.value) {
+        this.showAlertMessage(`Attribute "${attrDef.name}" is required`, 'error');
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
 
   private handleUpdateOperation(
     formValue: any,

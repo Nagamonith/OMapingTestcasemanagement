@@ -129,12 +129,17 @@
       <h3>{{ form.value.id ? 'Edit' : 'Add' }} Test Case</h3>
 
       <div class="form-group">
-        <label>Version:</label>
-        <select formControlName="selectedVersion" required>
-          <option *ngFor="let version of versionOptions()" [value]="version.version">
-            {{ version.version }}
-          </option>
-        </select>
+       <select 
+  formControlName="selectedVersion"
+  class="form-control"
+  [disabled]="loading()">
+  <option value="" disabled>Select Version</option>
+  <option 
+    *ngFor="let version of versionOptions()" 
+    [value]="version.version">
+    {{ version.version }} {{ version.isActive ? '(Active)' : '' }}
+  </option>
+</select>
         <div *ngIf="form.get('selectedVersion')?.invalid && (form.get('selectedVersion')?.dirty || form.get('selectedVersion')?.touched)" 
             class="error-message">
           Version is required
