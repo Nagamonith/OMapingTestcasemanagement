@@ -42,6 +42,7 @@ export interface TestCaseResponse {
   id: string;
   moduleId: string;
   version: string;
+  productVersionName?: string;
   testCaseId: string;
   useCase: string;
   scenario: string;

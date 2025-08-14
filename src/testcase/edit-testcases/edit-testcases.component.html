@@ -81,7 +81,7 @@
       <tbody>
         <tr *ngFor="let testCase of filteredTestCases(); let i = index">
           <td>{{ i + 1 }}</td>
-          <td>{{ testCase.version || 'No version' }}</td>
+          <td>{{ testCase.productVersionName }}</td>
           <td>{{ testCase.testCaseId }}</td>
           <td class="wrap-text">{{ testCase.useCase }}</td>
           <td class="wrap-text">{{ testCase.scenario }}</td>
