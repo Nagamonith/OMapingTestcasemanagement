@@ -5,6 +5,7 @@ import { RouterModule, ActivatedRoute, Router } from '@angular/router';
 import { TestCaseService } from 'src/app/shared/services/test-case.service';
 import { ManualTestCaseStep, TestCaseDetailResponse, CreateTestCaseRequest, UpdateTestCaseRequest, TestCaseAttributeRequest } from 'src/app/shared/modles/test-case.model';
 import { ModuleAttribute, ModuleAttributeRequest, ProductModule } from 'src/app/shared/modles/module.model';
+import { VersionOption } from 'src/app/shared/modles/product.model';
 import { AlertComponent } from "src/app/shared/alert/alert.component";
 import { ChangeDetectorRef } from '@angular/core';
 import { ModuleService } from 'src/app/shared/services/module.service';
@@ -14,7 +15,7 @@ import { IdResponse } from 'src/app/shared/modles/product.model';
 interface TestCaseFilter {
   testCaseId: string;
   useCase: string;
-  version: string;
+  version: string; // This is still the version string for filtering
 }
 
 @Component({
@@ -40,7 +41,10 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   loading = signal(false);
   testCases = signal<TestCaseDetailResponse[]>([]);
   filteredTestCases = signal<TestCaseDetailResponse[]>([]);
-  versions = signal<string[]>(['v1.0']);
+  
+  // Updated to use VersionOption instead of string array
+  versionOptions = signal<VersionOption[]>([]);
+  
   filter = signal<TestCaseFilter>({
     testCaseId: '',
     useCase: '',
@@ -63,8 +67,8 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   form = this.fb.group({
     id: [''],
     moduleId: ['', Validators.required],
-    productVersionId: [''], // Added missing field
-    version: ['', Validators.required],
+    productVersionId: [''], // This is the GUID that goes to backend
+    selectedVersion: ['', Validators.required], // This is for UI selection (version string)
     testCaseId: ['', [Validators.required, Validators.pattern(/^TC\d+/)]],
     useCase: ['', [Validators.required, Validators.minLength(5)]],
     scenario: ['', [Validators.required, Validators.minLength(10)]],
@@ -98,6 +102,17 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
       if (productId && productId !== this.productId()) {
         this.productId.set(productId);
         this.loadModules(productId);
+        this.loadVersionOptions(); // Load version options when productId is available
+      }
+    });
+
+    // Watch for selectedVersion changes and update productVersionId
+    this.form.get('selectedVersion')?.valueChanges.pipe(
+      takeUntil(this.destroy$)
+    ).subscribe(selectedVersion => {
+      const versionOption = this.versionOptions().find(v => v.version === selectedVersion);
+      if (versionOption) {
+        this.form.patchValue({ productVersionId: versionOption.id }, { emitEvent: false });
       }
     });
   }
@@ -154,6 +169,34 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     });
   }
 
+  loadVersionOptions(): void {
+    const productId = this.productId();
+    if (!productId) {
+      console.warn('Product ID is required for loading version options');
+      return;
+    }
+
+    this.testCaseService.getVersionOptions(productId).pipe(
+      takeUntil(this.destroy$),
+      catchError(error => {
+        console.error('Error loading version options:', error);
+        this.showAlertMessage('Failed to load version options', 'error');
+        return of([{ id: 'default', version: 'V1.0', isActive: true }]);
+      })
+    ).subscribe(options => {
+      this.versionOptions.set(options);
+      
+      // Set default version if form doesn't have one selected
+      if (!this.form.get('selectedVersion')?.value && options.length > 0) {
+        const defaultVersion = options.find(v => v.isActive) || options[0];
+        this.form.patchValue({ 
+          selectedVersion: defaultVersion.version,
+          productVersionId: defaultVersion.id 
+        });
+      }
+    });
+  }
+
   loadTestCases(moduleId: string): void {
     if (!moduleId) {
       this.showAlertMessage('Module ID is required', 'error');
@@ -162,7 +205,8 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
 
     this.loading.set(true);
     
-    this.testCaseService.getTestCaseDetailByModule(moduleId).pipe(
+    // Pass productId to get version enrichment
+    this.testCaseService.getTestCaseDetailByModule(moduleId, this.productId()).pipe(
       takeUntil(this.destroy$),
       tap(testCases => {
         console.log('Loaded test cases:', testCases);
@@ -176,7 +220,6 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
       next: (testCases) => {
         this.testCases.set(testCases);
         this.applyFilters();
-        this.loadVersionsFromTestCases(testCases);
         this.loading.set(false);
       },
       error: (err) => {
@@ -185,16 +228,6 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       }
     });
-  }
-
-  loadVersionsFromTestCases(testCases: TestCaseDetailResponse[]): void {
-    const versions = new Set<string>(['v1.0']);
-    testCases.forEach(tc => {
-      if (tc.version) {
-        versions.add(tc.version);
-      }
-    });
-    this.versions.set(Array.from(versions).sort().reverse());
   }
 
   loadModuleAttributes(moduleId: string): void {
@@ -223,9 +256,12 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   }
 
   private resetForm(): void {
+    const defaultVersion = this.versionOptions().find(v => v.isActive) || this.versionOptions()[0];
+    
     this.form.reset({
       moduleId: this.selectedModule(),
-      version: this.versions()[0] || 'v1.0',
+      selectedVersion: defaultVersion?.version || 'V1.0',
+      productVersionId: defaultVersion?.id || '',
       testType: 'Manual',
       result: 'Pending'
     });
@@ -255,11 +291,18 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   startEditing(testCase: TestCaseDetailResponse): void {
     this.resetForm();
     
+    // Find the version option that matches the test case's productVersionId or version
+    let matchingVersion = this.versionOptions().find(v => v.id === testCase.productVersionId);
+    if (!matchingVersion && testCase.version) {
+      matchingVersion = this.versionOptions().find(v => v.version === testCase.version);
+    }
+    
     // Set form values
     this.form.patchValue({
       id: testCase.id,
       moduleId: testCase.moduleId,
-      version: testCase.version || 'v1.0',
+      selectedVersion: matchingVersion?.version || testCase.version || 'V1.0',
+      productVersionId: matchingVersion?.id || testCase.productVersionId || '',
       testCaseId: testCase.testCaseId,
       useCase: testCase.useCase,
       scenario: testCase.scenario,
@@ -280,7 +323,6 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
         });
       });
     } else {
-      // Add at least one empty step if none exist
       this.addStep();
     }
 
@@ -348,8 +390,13 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    if (!formValue.id && (!formValue.version || !formValue.testCaseId)) {
-      this.showAlertMessage('Version and Test Case ID are required for new test cases', 'error');
+    if (!formValue.productVersionId) {
+      this.showAlertMessage('Version selection is required', 'error');
+      return false;
+    }
+
+    if (!formValue.id && !formValue.testCaseId) {
+      this.showAlertMessage('Test Case ID is required for new test cases', 'error');
       return false;
     }
 
@@ -367,7 +414,7 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     attributesData: TestCaseAttributeRequest[]
   ): void {
     const updatePayload: UpdateTestCaseRequest = {
-      productVersionId: formValue.productVersionId,
+      productVersionId: formValue.productVersionId, // Send the GUID to backend
       useCase: formValue.useCase,
       scenario: formValue.scenario,
       testType: formValue.testType,
@@ -430,7 +477,7 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   ): void {
     const createPayload: CreateTestCaseRequest = {
       moduleId: formValue.moduleId,
-      productVersionId: formValue.productVersionId,
+      productVersionId: formValue.productVersionId, // Send the GUID to backend
       testCaseId: formValue.testCaseId,
       useCase: formValue.useCase,
       scenario: formValue.scenario,
@@ -637,14 +684,14 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
     return [...new Set(this.moduleAttributes().map(attr => attr.key))];
   }
 
-  // Filtering
+  // Filtering - Updated to work with version strings
   applyFilters(): void {
     const { testCaseId, useCase, version } = this.filter();
     this.filteredTestCases.set(
       this.testCases().filter(tc => {
         const matchesId = !testCaseId || tc.testCaseId?.toLowerCase().includes(testCaseId.toLowerCase());
         const matchesUseCase = !useCase || tc.useCase?.toLowerCase().includes(useCase.toLowerCase());
-        const matchesVersion = !version || tc.version === version;
+        const matchesVersion = !version || tc.version === version || tc.productVersionName === version;
         
         return matchesId && matchesUseCase && matchesVersion;
       })
@@ -654,6 +701,16 @@ export class EditTestcasesComponent implements OnInit, OnDestroy {
   updateFilter<K extends keyof TestCaseFilter>(key: K, value: string): void {
     this.filter.update(current => ({ ...current, [key]: value }));
     this.applyFilters();
+  }
+
+  // Get unique version strings for filter dropdown
+  getUniqueVersions(): string[] {
+    const versions = new Set<string>();
+    this.testCases().forEach(tc => {
+      if (tc.version) versions.add(tc.version);
+      if (tc.productVersionName) versions.add(tc.productVersionName);
+    });
+    return Array.from(versions).sort().reverse();
   }
 
   // Navigation

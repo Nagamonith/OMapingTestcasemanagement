@@ -66,7 +66,7 @@ export class AddTestcasesComponent implements OnInit {
     this.resetForms();
   }
 
-  loadVersionsForModule(moduleId: string) {
+loadVersionsForModule(moduleId: string) {
     this.isLoading.set(true);
     this.testCaseService.getTestCasesByModule(moduleId).pipe(
       catchError(err => {
@@ -75,7 +75,12 @@ export class AddTestcasesComponent implements OnInit {
         return of([]);
       })
     ).subscribe(testCases => {
-      const uniqueVersions = [...new Set(testCases.map(tc => tc.version))];
+      // Filter out undefined versions and ensure we only have strings
+      const uniqueVersions = [...new Set(
+        testCases
+          .map(tc => tc.version)
+          .filter((version): version is string => version !== undefined)
+      )];
       this.versions.set(uniqueVersions);
       this.isLoading.set(false);
     });
@@ -129,7 +134,6 @@ exportToExcel(): void {
   if (!module) return;
 
   this.isLoading.set(true);
-  // Use getTestCaseDetailByModule instead of getTestCasesByModule
   this.testCaseService.getTestCaseDetailByModule(module.id).pipe(
     catchError(err => {
       this.errorMessage.set('Failed to load test cases');
@@ -139,12 +143,13 @@ exportToExcel(): void {
   ).subscribe((testCases: TestCaseDetailResponse[]) => {
     const wb = XLSX.utils.book_new();
 
-    // Group test cases by version
+    // Group test cases by version (using productVersionName as fallback)
     const testCasesByVersion = testCases.reduce((acc, tc) => {
-      if (!acc[tc.version]) {
-        acc[tc.version] = [];
+      const version = tc.productVersionName || 'Unversioned';
+      if (!acc[version]) {
+        acc[version] = [];
       }
-      acc[tc.version].push(tc);
+      acc[version].push(tc);
       return acc;
     }, {} as Record<string, TestCaseDetailResponse[]>);
 
@@ -174,7 +179,9 @@ exportToExcel(): void {
 
       if (formattedData.length > 0) {
         const ws = XLSX.utils.json_to_sheet(formattedData);
-        XLSX.utils.book_append_sheet(wb, ws, version);
+        // Ensure sheet name is valid (Excel has restrictions)
+        const sheetName = version.substring(0, 31).replace(/[\\/*\[\]:?]/g, '');
+        XLSX.utils.book_append_sheet(wb, ws, sheetName);
       }
     });
 

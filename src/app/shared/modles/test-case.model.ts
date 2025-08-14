@@ -11,14 +11,15 @@ export interface ManualTestCaseStep {
 export interface TestCaseAttribute {
   key: string;
   value: string;
-  type?: string;  // Optional to match ModuleAttribute
-  isRequired?: boolean; // Optional to match ModuleAttribute
+  type?: string;
+  isRequired?: boolean;
 }
 
 export interface TestCase {
   id: string;
   moduleId: string;
-  version?: string;
+  productVersionId?: string; // This is the GUID
+  version?: string; // This is the display string like "V1.4"
   testCaseId: string;
   useCase: string;
   scenario: string;
@@ -33,16 +34,22 @@ export interface TestCase {
   createdAt?: Date;
   updatedAt?: Date;
 }
+
 export interface ProductVersion {
-  id: string;
-  version: string;
+  id: string; // This is the GUID ProductVersionId
+  productId: string;
+  version: string; // This is the display string like "V1.4"
   isActive: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
 }
+
 export interface TestCaseResponse {
   id: string;
   moduleId: string;
-  version: string;
-  productVersionName?: string;
+  productVersionId?: string; // The GUID from database
+  version?: string; // The display version like "V1.4"
+  productVersionName?: string; // Same as version for backward compatibility
   testCaseId: string;
   useCase: string;
   scenario: string;
@@ -59,32 +66,32 @@ export interface TestCaseDetailResponse extends TestCaseResponse {
   attributes?: TestCaseAttribute[];
   uploads?: string[];
   testSuiteIds?: string[];
-  actual?: string;          // Add this
-  remarks?: string;         // Add this
+  actual?: string;
+  remarks?: string;
 }
+
 export interface CreateTestCaseRequest {
   moduleId: string;
-  version?: string;
+  productVersionId: string; // Required GUID - this goes to backend
   testCaseId: string;
   useCase: string;
   scenario: string;
   testType: string;
   testTool?: string;
   steps?: ManualTestCaseStep[];
-  productVersionId?: string; // Optional for product version association
 }
 
 export interface UpdateTestCaseRequest {
+  productVersionId?: string; // Optional GUID for updates
   useCase?: string;
   scenario?: string;
   testType?: string;
-  testTool?: string;  // Make sure this is optional
+  testTool?: string;
   result?: string;
   actual?: string;
   remarks?: string;
   steps?: ManualTestCaseStep[];
   attributes?: TestCaseAttribute[];
-  productVersionId?: string; // Optional for product version association
 }
 
 export interface TestCaseAttributeRequest {

@@ -19,7 +19,8 @@ import { ModuleService } from 'src/app/shared/services/module.service';
 import { AddAttributeDialogComponent } from './add-attribute-dialog.component';
 import { CreateModuleRequest, ModuleAttributeRequest } from 'src/app/shared/modles/module.model';
 import { CreateTestCaseRequest, ManualTestCaseStep, TestCaseAttributeRequest } from 'src/app/shared/modles/test-case.model';
-import { Product } from 'src/app/shared/modles/product.model';
+import { Product, ProductVersion, ProductVersionResponse } from 'src/app/shared/modles/product.model';
+import { catchError, firstValueFrom, of } from 'rxjs';
 
 interface FieldMapping {
   field: string;
@@ -218,44 +219,102 @@ export class SheetMatchingComponent {
       this.isProcessing.set(false);
     }
   }
+private generateTestCaseId(): string {
+  // Implement your test case ID generation logic here
+  return `TC-${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+}
 
-  private async createTestCases(moduleId: string): Promise<ImportResult> {
-    const result: ImportResult = {
-      success: 0,
-      errors: 0,
-      errorMessages: []
-    };
+private parseSteps(row: any): ManualTestCaseStep[] | undefined {
+  const stepsValue = this.getRowValue(row, 'steps');
+  const expectedValue = this.getRowValue(row, 'expectedResult');
+  
+  if (!stepsValue && !expectedValue) {
+    return undefined;
+  }
 
-    for (const row of this.sheetData()) {
-      try {
-        // Prepare test case data
-        const testCaseData: CreateTestCaseRequest = {
-          moduleId: moduleId,
-          version: this.getRowValue(row, 'version') || '1.0',
-          testCaseId: this.getRowValue(row, 'testCaseId') || '',
-          useCase: this.getRowValue(row, 'useCase') || '',
-          scenario: this.getRowValue(row, 'scenario') || '',
-          testType: this.getRowValue(row, 'testType') || 'Manual',
-          steps: this.prepareSteps(row)
-        };
+  return [{
+    testCaseId: '', // Will be set after creation
+    steps: stepsValue || '',
+    expectedResult: expectedValue || ''
+  }];
+}
 
-        // Create the test case
-        const { firstValueFrom } = await import('rxjs');
-        await firstValueFrom(this.testCaseService.createTestCase(moduleId, testCaseData));
-        result.success++;
 
-        // TODO: Add attributes if needed
-        // await this.addTestCaseAttributes(testCaseId, row);
+private async createTestCases(moduleId: string): Promise<ImportResult> {
+  const result: ImportResult = {
+    success: 0,
+    errors: 0,
+    errorMessages: []
+  };
 
-      } catch (error) {
-        result.errors++;
-        const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-        result.errorMessages.push(`Row ${this.sheetData().indexOf(row) + 1}: ${errorMsg}`);
-      }
-    }
-
+  // Get all product versions upfront to map display versions to GUIDs
+  const product = this.currentProduct();
+  if (!product || !product.id) {
+    result.errorMessages.push('No product selected');
     return result;
   }
+
+  const productVersions = await firstValueFrom(
+    this.testCaseService.getProductVersions(product.id).pipe(
+      catchError(() => {
+        result.errorMessages.push('Failed to load product versions');
+        return of([] as ProductVersionResponse[]);
+      })
+    )
+  );
+
+  for (const [index, row] of this.sheetData().entries()) {
+    try {
+      // Get version from row or use default
+      const versionDisplayString = row['Version'] || 'Unversioned';
+      
+      // Find matching product version
+      const productVersion = productVersions.find(v => v.version === versionDisplayString);
+      if (!productVersion) {
+        throw new Error(`Version "${versionDisplayString}" not found`);
+      }
+
+      // Prepare test case data
+      const testCaseRequest: CreateTestCaseRequest = {
+        moduleId: moduleId,
+        productVersionId: productVersion.id,
+        testCaseId: row['TestCaseID'] || this.generateTestCaseId(),
+        useCase: row['UseCase'] || '',
+        scenario: row['Scenario'] || '',
+        testType: row['TestType'] || 'Manual',
+        testTool: row['TestTool'] || '',
+        steps: this.parseSteps(row)
+      };
+
+      // Create the test case
+      const createdTestCase = await firstValueFrom(
+        this.testCaseService.createTestCase(moduleId, testCaseRequest)
+      );
+      result.success++;
+
+      // Add attributes if present in the row
+      if (row['Attributes']) {
+        try {
+          await this.addTestCaseAttributes(createdTestCase.id, row['Attributes']);
+        } catch (attrError) {
+          result.errorMessages.push(
+            `Row ${index + 1}: Failed to add attributes - ${attrError instanceof Error ? attrError.message : 'Unknown error'}`
+          );
+        }
+      }
+
+    } catch (error) {
+      result.errors++;
+      const errorMsg = error instanceof Error ? error.message : 'Unknown error';
+      result.errorMessages.push(`Row ${index + 1}: ${errorMsg}`);
+      
+      // Log detailed error for debugging
+      console.error(`Error creating test case at row ${index + 1}:`, error);
+    }
+  }
+
+  return result;
+}
 
   private prepareSteps(row: any): ManualTestCaseStep[] | undefined {
     const stepsValue = this.getRowValue(row, 'steps');

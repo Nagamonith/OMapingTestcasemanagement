@@ -58,43 +58,55 @@ export class SummaryComponent {
   }
 
   private loadData(productId: string): void {
-    combineLatest([
-      this.testCaseService.getModulesByProduct(productId),
-      this.testCaseService.getTestCasesByProduct(productId)
-    ]).pipe(
-      map(([modules, testCases]) => {
-        if (!modules || !testCases) return null;
+  combineLatest([
+    this.testCaseService.getModulesByProduct(productId),
+    this.testCaseService.getTestCasesByProduct(productId)
+  ]).pipe(
+    map(([modules, testCases]) => {
+      if (!modules || !testCases) return null;
 
-        const versions = Array.from(new Set(testCases.map(tc => tc.version)));
-        const moduleIds = modules.map(m => m.id);
-        
-        const testMatrix: Record<string, number> = {};
-        const versionTotals: Record<string, number> = {};
+      // Filter out undefined versions and get unique versions
+      const versions = Array.from(
+        new Set(
+          testCases
+            .map(tc => tc.version)
+            .filter((version): version is string => version !== undefined)
+        )
+      );
 
-        // Initialize version totals
-        versions.forEach(ver => versionTotals[ver] = 0);
+      const moduleIds = modules.map(m => m.id);
+      
+      const testMatrix: Record<string, number> = {};
+      const versionTotals: Record<string, number> = {};
 
-        for (const tc of testCases) {
-          if (moduleIds.includes(tc.moduleId)) {
-            const key = `${tc.moduleId}-${tc.version}`;
-            testMatrix[key] = (testMatrix[key] || 0) + 1;
-            versionTotals[tc.version] = (versionTotals[tc.version] || 0) + 1;
-          }
+      // Initialize version totals with all found versions
+      versions.forEach(ver => versionTotals[ver] = 0);
+
+      // Also count unversioned test cases
+      versionTotals['Unversioned'] = 0;
+
+      for (const tc of testCases) {
+        if (moduleIds.includes(tc.moduleId)) {
+          const version = tc.version || 'Unversioned';
+          const key = `${tc.moduleId}-${version}`;
+          
+          testMatrix[key] = (testMatrix[key] || 0) + 1;
+          versionTotals[version] = (versionTotals[version] || 0) + 1;
         }
+      }
 
-        return {
-          modules,
-          versions,
-          testMatrix,
-          versionTotals
-        };
-      })
-    ).subscribe({
-      next: (data) => this.summaryData.set(data),
-      error: (err) => console.error('Error loading summary data:', err)
-    });
-  }
-
+      return {
+        modules,
+        versions: [...versions, 'Unversioned'], // Include unversioned in the list
+        testMatrix,
+        versionTotals
+      };
+    })
+  ).subscribe({
+    next: (data) => this.summaryData.set(data),
+    error: (err) => console.error('Error loading summary data:', err)
+  });
+}
   private loadProduct(productId: string): void {
     this.productService.getProductById(productId).subscribe({
       next: (product) => this.currentProduct.set(product),

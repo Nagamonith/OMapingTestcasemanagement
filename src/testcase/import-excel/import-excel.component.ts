@@ -9,6 +9,7 @@ import { ProductService } from 'src/app/shared/services/product.service';
 import { CreateTestCaseRequest, TestCaseAttributeRequest, ManualTestCaseStep, TestCaseDetailResponse } from 'src/app/shared/modles/test-case.model';
 import { ProductModule } from 'src/app/shared/modles/module.model';
 import { IdResponse } from 'src/app/shared/modles/product.model';
+import { firstValueFrom } from 'rxjs';
 
 @Component({
   selector: 'app-import-excel',
@@ -32,6 +33,7 @@ export class ImportExcelComponent {
   private testCaseService = inject(TestCaseService);
   private moduleService = inject(ModuleService);
   private productService = inject(ProductService);
+  snackBar: any;
 
   constructor() {
     const navigation = this.router.getCurrentNavigation();
@@ -139,10 +141,24 @@ async saveData() {
 
   try {
     const moduleId = this.selectedModule();
-    const version = this.version();
+    const versionDisplayString = this.version(); // This should be the display version like "V1.4"
     const data = this.sheetData();
 
     if (!data) return;
+
+    // First get the product version ID for the display version
+    const product = this.currentProduct();
+    if (!product || !product.id) {
+      throw new Error('No product selected');
+    }
+
+    const productVersions = await firstValueFrom(
+      this.testCaseService.getProductVersions(product.id)
+    );
+    const productVersion = productVersions.find(v => v.version === versionDisplayString);
+    if (!productVersion) {
+      throw new Error(`Version "${versionDisplayString}" not found`);
+    }
 
     // Process each sheet
     for (const sheetName of Object.keys(data)) {
@@ -153,7 +169,7 @@ async saveData() {
         // First create the test case
         const testCaseRequest: CreateTestCaseRequest = {
           moduleId: moduleId,
-          version: version,
+          productVersionId: productVersion.id, // Use the GUID here
           testCaseId: row['TestCaseID'] || this.generateTestCaseId(),
           useCase: row['UseCase'] || '',
           scenario: row['Scenario'] || '',
@@ -162,20 +178,28 @@ async saveData() {
           steps: this.parseSteps(row)
         };
 
-        const createdTestCase = await this.createTestCase(testCaseRequest);
+        const createdTestCase = await firstValueFrom(
+          this.testCaseService.createTestCase(moduleId, testCaseRequest)
+        );
         
         // Then add attributes if they exist
         const attributes = this.parseAttributes(row);
         if (attributes.length > 0) {
-          await this.addAttributes(createdTestCase.moduleId, createdTestCase.id, attributes);
+          await firstValueFrom(
+            this.testCaseService.updateTestCaseAttributes(
+              moduleId,
+              createdTestCase.id,
+              attributes
+            )
+          );
         }
       }
     }
 
-    alert('Test cases imported successfully!');
+    this.snackBar.open('Test cases imported successfully!', 'Close', { duration: 5000 });
   } catch (error) {
     console.error('Error saving data:', error);
-    this.errorMessage.set('Failed to save test cases');
+    this.errorMessage.set(error instanceof Error ? error.message : 'Failed to save test cases');
   } finally {
     this.isLoading.set(false);
   }

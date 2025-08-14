@@ -10,11 +10,12 @@ import {
   ManualTestCaseStep,
   TestCaseAttribute,
   TestCaseAttributeRequest,
-  TestCaseAttributeResponse
+  TestCaseAttributeResponse,
+  ProductVersion
 } from '../modles/test-case.model';
 import { map, Observable, forkJoin, of, throwError } from 'rxjs';
 import { catchError, switchMap, tap } from 'rxjs/operators';
-import { IdResponse, ProductVersionResponse } from '../modles/product.model';
+import { IdResponse, ProductVersionResponse, VersionOption } from '../modles/product.model';
 import { CreateModuleRequest, ProductModule, UpdateModuleRequest } from '../modles/module.model';
 import { ModuleService } from './module.service';
 
@@ -29,6 +30,51 @@ export class TestCaseService {
     private moduleService: ModuleService
   ) { }
 
+  // Get Product Versions for a product
+  getProductVersions(productId: string): Observable<ProductVersionResponse[]> {
+    if (!productId) {
+      return throwError(() => new Error('Product ID is required'));
+    }
+    
+    return this.http.get<ProductVersionResponse[]>(`${this.apiUrl}/products/${productId}/versions`).pipe(
+      catchError(error => {
+        console.error('Error fetching product versions:', error);
+        return of([]);
+      })
+    );
+  }
+
+  // Get version options for UI dropdown
+  getVersionOptions(productId: string): Observable<VersionOption[]> {
+    return this.getProductVersions(productId).pipe(
+      map(versions => versions.map(v => ({
+        id: v.id, // ProductVersionId (GUID)
+        version: v.version, // Display text like "V1.4"
+        isActive: v.isActive
+      })))
+    );
+  }
+
+  // Helper method to get ProductVersionId by version string
+  getProductVersionIdByVersion(productId: string, versionString: string): Observable<string | null> {
+    return this.getProductVersions(productId).pipe(
+      map(versions => {
+        const found = versions.find(v => v.version === versionString);
+        return found ? found.id : null;
+      })
+    );
+  }
+
+  // Helper method to get version string by ProductVersionId
+  getVersionStringById(productId: string, productVersionId: string): Observable<string | null> {
+    return this.getProductVersions(productId).pipe(
+      map(versions => {
+        const found = versions.find(v => v.id === productVersionId);
+        return found ? found.version : null;
+      })
+    );
+  }
+
   getTestCasesByModule(moduleId: string): Observable<TestCaseResponse[]> {
     if (!moduleId) {
       return throwError(() => new Error('Module ID is required'));
@@ -38,7 +84,7 @@ export class TestCaseService {
     ).pipe(
       catchError(error => {
         console.error('Error fetching test cases:', error);
-        return of([]); // Return empty array on error instead of throwing
+        return of([]);
       })
     );
   }
@@ -50,15 +96,12 @@ export class TestCaseService {
     
     return this.http.get<TestCaseDetailResponse>(`${this.apiUrl}/modules/${moduleId}/testcases/${id}`).pipe(
       map((response: any) => {
-        // Handle the case where steps might be in different formats
         let combinedSteps: ManualTestCaseStep[] = [];
         
         if (response.steps && Array.isArray(response.steps)) {
-          // If steps is already an array of ManualTestCaseStep objects
           if (response.steps.length > 0 && typeof response.steps[0] === 'object' && 'steps' in response.steps[0]) {
             combinedSteps = response.steps;
           } else {
-            // If steps is an array of strings, combine with expected
             const stepTexts: string[] = response.steps;
             const expectedTexts: string[] = Array.isArray(response.expected) ? response.expected : [];
             combinedSteps = stepTexts.map((text, idx) => ({
@@ -145,7 +188,7 @@ export class TestCaseService {
     return this.http.get<ManualTestCaseStep[]>(`${this.apiUrl}/testcases/${testCaseId}/steps`).pipe(
       catchError(error => {
         console.error('Error fetching steps:', error);
-        return of([]); // Return empty array on error
+        return of([]);
       })
     );
   }
@@ -172,12 +215,7 @@ export class TestCaseService {
       }
     ).pipe(
       catchError(error => {
-        console.error('Error adding step:', {
-          url: `${this.apiUrl}/testcases/${testCaseId}/steps`,
-          error,
-          status: error.status,
-          errorResponse: error.error
-        });
+        console.error('Error adding step:', error);
         return throwError(() => new Error('Failed to add step'));
       })
     );
@@ -208,7 +246,6 @@ export class TestCaseService {
     return this.http.delete<void>(`${this.apiUrl}/testcases/${testCaseId}/steps/${stepId}`);
   }
 
-  // Fixed: Replace all steps at once
   replaceTestCaseSteps(testCaseId: string, steps: ManualTestCaseStep[]): Observable<void> {
     if (!testCaseId) {
       console.error('Missing testCaseId for steps replacement');
@@ -217,20 +254,17 @@ export class TestCaseService {
 
     console.log('Replacing steps for test case:', testCaseId, steps);
 
-    // First, get existing steps and delete them
     return this.getTestCaseSteps(testCaseId).pipe(
       switchMap(existingSteps => {
         const deleteOperations = existingSteps.map((step, index) => 
           this.deleteTestCaseStep(testCaseId, step.id || index + 1).pipe(
-            catchError(() => of(null)) // Continue even if delete fails
+            catchError(() => of(null))
           )
         );
         
-        // Delete all existing steps first
         return deleteOperations.length > 0 ? forkJoin(deleteOperations) : of([]);
       }),
       switchMap(() => {
-        // Then add new steps
         const addOperations = steps.map(step => 
           this.addTestCaseStep(testCaseId, {
             steps: step.steps || '',
@@ -240,21 +274,11 @@ export class TestCaseService {
         
         return addOperations.length > 0 ? forkJoin(addOperations) : of([]);
       }),
-      map(() => void 0), // Convert to void return type
+      map(() => void 0),
       tap(() => console.log('Steps replaced successfully')),
       catchError(error => {
-        console.error('Detailed steps replacement error:', {
-          url: `${this.apiUrl}/testcases/${testCaseId}/steps`,
-          error: error,
-          status: error.status,
-          statusText: error.statusText,
-          errorResponse: error.error
-        });
-        return throwError(() => new Error(
-          error.error?.message || 
-          error.message || 
-          'Failed to replace steps'
-        ));
+        console.error('Detailed steps replacement error:', error);
+        return throwError(() => new Error('Failed to replace steps'));
       })
     );
   }
@@ -267,7 +291,7 @@ export class TestCaseService {
     return forkJoin([
       this.http.get<TestCaseDetailResponse>(`${this.apiUrl}/modules/${moduleId}/testcases/${testCaseId}`),
       this.http.get<ManualTestCaseStep[]>(`${this.apiUrl}/testcases/${testCaseId}/steps`).pipe(
-        catchError(() => of([])) // Return empty array if steps fetch fails
+        catchError(() => of([]))
       )
     ]).pipe(
       map(([testCase, steps]) => {
@@ -294,7 +318,7 @@ export class TestCaseService {
     ).pipe(
       catchError(error => {
         console.error('Error fetching attributes:', error);
-        return of([]); // Return empty array on error
+        return of([]);
       })
     );
   }
@@ -319,7 +343,8 @@ export class TestCaseService {
     return this.http.delete<void>(`${this.apiUrl}/modules/${moduleId}/testcases/${testCaseId}/attributes/${key}`);
   }
 
-  getTestCaseDetailByModule(moduleId: string): Observable<TestCaseDetailResponse[]> {
+  // Enhanced method that enriches TestCaseResponses with version information
+  getTestCaseDetailByModule(moduleId: string, productId?: string): Observable<TestCaseDetailResponse[]> {
     if (!moduleId) {
       return throwError(() => new Error('Module ID is required'));
     }
@@ -333,6 +358,19 @@ export class TestCaseService {
         
         const detailRequests = list.map(tc => 
           this.getTestCaseDetail(moduleId, tc.id).pipe(
+            switchMap(detail => {
+              // If we have productId and productVersionId, get the version string
+              if (productId && detail.productVersionId) {
+                return this.getVersionStringById(productId, detail.productVersionId).pipe(
+                  map(versionString => ({
+                    ...detail,
+                    version: versionString || detail.version || 'Unknown',
+                    productVersionName: versionString || detail.version || 'Unknown'
+                  }))
+                );
+              }
+              return of(detail);
+            }),
             catchError(error => {
               console.error(`Error fetching detail for test case ${tc.id}:`, error);
               return of(null);
@@ -364,7 +402,7 @@ export class TestCaseService {
             this.addTestCaseStep(idRes.id!, { steps: s.steps, expectedResult: s.expectedResult } as ManualTestCaseStep).pipe(
               catchError(error => {
                 console.error('Error adding step:', error);
-                return of(null); // Continue with other steps even if one fails
+                return of(null);
               })
             )
           );
@@ -422,37 +460,43 @@ export class TestCaseService {
     );
   }
 
-  getProductVersions(productId: string): Observable<ProductVersionResponse[]> {
-    if (!productId) {
-      return throwError(() => new Error('Product ID is required'));
-    }
-    
-    return this.http.get<ProductVersionResponse[]>(`${this.apiUrl}/products/${productId}/versions`).pipe(
-      catchError(error => {
-        console.error('Error fetching product versions:', error);
-        return of([]);
-      })
-    );
-  }
-
-  getVersionsByModule(moduleId: string): Observable<string[]> {
+  // Get available versions for a specific module based on existing test cases and product versions
+  getVersionsByModule(moduleId: string, productId?: string): Observable<VersionOption[]> {
     if (!moduleId) {
       return throwError(() => new Error('Module ID is required'));
     }
-    
+
+    // If productId is provided, get all available product versions
+    if (productId) {
+      return this.getVersionOptions(productId).pipe(
+        catchError(error => {
+          console.error('Error getting product versions:', error);
+          return of([{ id: 'default', version: 'V1.0', isActive: true }]);
+        })
+      );
+    }
+
+    // Fallback: Get versions from existing test cases
     return this.getTestCasesByModule(moduleId).pipe(
       map((testCases: TestCaseResponse[]) => {
-        const versions = new Set<string>(['v1.0']); // Always include default version
+        const versionMap = new Map<string, string>();
+        versionMap.set('default', 'V1.0'); // Always include default
+
         testCases.forEach(tc => {
-          if (tc.version) {
-            versions.add(tc.version);
+          if (tc.productVersionId && tc.version) {
+            versionMap.set(tc.productVersionId, tc.version);
           }
         });
-        return Array.from(versions).sort().reverse();
+
+        return Array.from(versionMap.entries()).map(([id, version]) => ({
+          id,
+          version,
+          isActive: true
+        })).sort((a, b) => b.version.localeCompare(a.version));
       }),
       catchError(error => {
         console.error('Error getting versions by module:', error);
-        return of(['v1.0']); // Return default version on error
+        return of([{ id: 'default', version: 'V1.0', isActive: true }]);
       })
     );
   }
@@ -524,7 +568,7 @@ export class TestCaseService {
               ).pipe(
                 catchError(error => {
                   console.error(`Error updating attributes for test case ${testCase.id}:`, error);
-                  return of(null); // Continue with other test cases
+                  return of(null);
                 })
               );
             });
